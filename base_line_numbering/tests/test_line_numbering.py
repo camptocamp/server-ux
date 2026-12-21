@@ -3,8 +3,9 @@
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl)
 from unittest.mock import patch
 
+from odoo_test_helper import FakeModelLoader
+
 from odoo.fields import Command
-from odoo.orm.model_classes import add_to_registry
 from odoo.tests import TransactionCase
 
 
@@ -13,16 +14,12 @@ class TestLineNumbering(TransactionCase):
     def setUpClass(cls):
         """Load the fake order and line models."""
         super().setUpClass()
+        cls.loader = FakeModelLoader(cls.env, cls.__module__)
+        cls.loader.backup_registry()
         from .fake_models import LineNumberingTestLine, LineNumberingTestOrder
 
-        fake_models = (LineNumberingTestOrder, LineNumberingTestLine)
-        model_names = [model._name for model in fake_models]
-        for model in fake_models:
-            add_to_registry(cls.registry, model)
-        cls.registry._setup_models__(cls.env.cr, model_names)
-        cls.registry.init_models(cls.env.cr, model_names, {"models_to_check": True})
-        for model_name in model_names:
-            cls.addClassCleanup(cls.registry.__delitem__, model_name)
+        cls.loader.update_registry((LineNumberingTestOrder, LineNumberingTestLine))
+        cls.addClassCleanup(cls.loader.restore_registry)
         cls.order_model = cls.env["line.numbering.test.order"]
 
     def _create_order(self, *names, **kw):
@@ -97,8 +94,9 @@ class TestLineNumbering(TransactionCase):
         ):
             order = self._create_order("A", "B")
             line_a = order.line_ids[0]
-            with self.assertQueryCount(0):
-                # Unchanged positions are not written again
+            # Unchanged positions are not written again: the only query is the
+            # one `sorted()` issues on 18.0 to order the lines (cached on 19.0).
+            with self.assertQueryCount(1):
                 order.renumber_lines_positions()
         self.assertEqual(order.line_ids.mapped("position_char"), ["10", "20"])
         self.assertEqual(line_a.position_char, "10")
